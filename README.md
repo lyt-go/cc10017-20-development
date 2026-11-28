@@ -11,13 +11,16 @@
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端
 │   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
-│   ├── src/data/modules.ts              18个业务模块配置
+│   ├── src/views/RetestHandoverView.vue 复验换班交接手续台账
+│   ├── src/data/modules.ts              18个业务模块 + 2张手续台账配置
 │   ├── src/api/              统一请求封装
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
 │   ├── app/services/base.py     共享服务骨架
+│   ├── app/services/pickup_flow.py   代领签认/送检回执/开验核验规则
+│   ├── app/workflow_store.py    代领签认与送检回执手续台账
 │   └── app/store.py          内存数据仓库与示例数据
 ├── .gitignore
 └── docker-compose.yml
@@ -69,8 +72,50 @@ npm run dev
 | 仪器标定 | `equipment_calib` | 标定记录 | 仪器名称、仪器编号、标定日期 |
 | 数据归档 | `data_archive` | 归档档案 | 归档对象、归档类型、数据量 |
 
+复验换班交接另有两张手续台账（不属于上述 18 个通用模块，见后文）：
+
+| 模块 | 目录 | 业务对象 | 主要字段 |
+| --- | --- | --- | --- |
+| 复验代领签认 | `pickup_authorization` | 代领签认单 | 工程编号、样品编号、用途、指定受托人、授权范围 |
+| 土样送检回执 | `sample_submission` | 送检回执 | 送检回执编号、签认单编号、实际送样经办人、核对结果 |
+
 ## 约定
 
 - 全部模块共享前端工作台和一套资源路由。各模块的业务规则位于 `backend/app/services/`。
-- 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
+- 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message, entry, verification }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+
+## 复验留样换班交接
+
+保管员临时改班时，复验留样不能凭口头交接领走。系统用一组限定工程、样品和
+用途的代领签认单，把“谁有权领哪份留样”固定在单人身上：
+
+```text
+代领签认单（指定受托人接单）
+  → 土样送检登记（回执关联签认单，记录实际送样经办人）
+  → 室内试验「开始试验」（按回执核对本轮用样权限）
+```
+
+约束：
+
+- 创建签认单、查看同工程记录都不会产生代领权限；只有签认单上的指定受托人
+  本人接单后，领用才生效。
+- 同一份留样（工程 + 样品）同一时刻只允许一笔生效领用，并发提交时只有一笔接单成功。
+- 送检登记必须关联一张已接单的签认单，且实际送样经办人必须是实际受托人。
+- 撤销只追加撤销时间与轨迹，接单时间、实际受托人保留；已被试验使用或已完成的
+  签认单不可撤销，事后换班不能改写已办签认。
+- 「开始试验」在响应 `verification` 里返回批准结果、实际送样经办人、实际受托人、
+  授权范围和可采用班组；签认已撤销时提示需要重新办理送检。
+
+示例场景（`sample_submission` / `pickup_authorization` 的种子数据）：
+
+| 对象 | 单号 | 情况 |
+| --- | --- | --- |
+| 早班签认 | `DJ-20261128-001` | 赵技师已接单，后因临时改班被撤销 |
+| 早班送检 | `SJ-20261128-001` | 撤销前发出，仍在途 |
+| 晚班签认 | `DJ-20261128-002` | 孙技师接单，授权范围与早班相同 |
+| 晚班送检 | `SJ-20261128-002` | 晚班凭新签认重新办理 |
+
+用两个回执分别调用 `POST /api/lab_test/6/actions`
+（`SY-FY-A1-01`，样品 `FY-A1-01`）：早班回执不批准，晚班回执批准。

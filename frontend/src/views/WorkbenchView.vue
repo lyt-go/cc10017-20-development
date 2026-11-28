@@ -167,8 +167,25 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  // 代领签认必须由本人接单，土样送检登记必须挂签认单，界面把操作要素一并提交。
+  const extra: Record<string, string> = {}
+  if (meta.key === 'pickup_authorization') {
+    const operator = window.prompt(
+      action === '接单领用' ? '请输入接单人（须为指定受托人）' : '请输入操作人',
+      action === '接单领用' ? String(row.指定受托人 ?? '') : '',
+    )
+    if (!operator) return
+    extra.operator = operator
+  }
+  if (meta.key === 'soil_sample' && action === '送检登记') {
+    const signoff = window.prompt('请输入本次代领签认单编号（留样送检必填）')
+    if (!signoff) return
+    extra.签认单编号 = signoff
+    const purpose = window.prompt('请输入用途', '压缩复验')
+    if (purpose) extra.用途 = purpose
+  }
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, Number(row.id), action, extra)
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {
